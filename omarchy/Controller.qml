@@ -419,14 +419,24 @@ Item {
     }
   }
 
+  // The window whose title just changed. Hyprland follows a new title on the
+  // focused window with `activewindowv2` for it, though the keyboard hasn't
+  // moved, and Codex retitles its terminal several times a second while it
+  // works.
+  property string retitled: ""
+
   // A click on a window or a switch of tab during a search or a rename moves
   // the keyboard there, which ends it.
   Connections {
     target: Hyprland
     function onRawEvent(event) {
+      var retitled = root.retitled
+      if (event.name === "windowtitlev2") root.retitled = event.data.split(",")[0]
+      else if (event.name !== "activewindow") root.retitled = ""
       var searching = !!root.sidebar && root.sidebar.searching
       if (!searching && !root.naming) return
       if (event.name !== "activewindowv2" && event.name !== "workspacev2") return
+      if (event.name === "activewindowv2" && event.data === retitled) return
       if (root.naming && Date.now() - root.renamedAt >= 300) root.endNaming(false)
       if (searching && Date.now() - root.sidebar.searchedAt >= 300) root.sidebar.endSearch()
     }
