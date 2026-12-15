@@ -491,6 +491,7 @@ pub(crate) fn live_from_with_reports(
             window_reports.insert(window.address.clone(), rep);
         }
     }
+    tell_apart(&mut terminals);
     // Oldest first, as far as Hyprland lets us tell: by tab, then process.
     for list in terminals.values_mut() {
         list.sort_by_key(|t| (t.tab, t.pid));
@@ -509,6 +510,29 @@ pub(crate) fn live_from_with_reports(
     }
 }
 
+/// Agents in one folder can all be taken to be in the same conversation, when
+/// nothing says which is whose (`agent/codex.rs`). What it's doing is then
+/// only some of theirs, so each one's own title says whether it's working.
+fn tell_apart(terminals: &mut BTreeMap<String, Vec<Terminal>>) {
+    let mut held: HashMap<(String, String), usize> = HashMap::new();
+    let key = |c: &agent::Conversation| (c.agent.clone(), c.id.clone());
+    for terminal in terminals.values().flatten() {
+        if let Some(conversation) = &terminal.shell.conversation {
+            *held.entry(key(conversation)).or_default() += 1;
+        }
+    }
+    for terminal in terminals.values_mut().flatten() {
+        if let (Some(agent), Some(conversation)) =
+            (&mut terminal.shell.agent, &terminal.shell.conversation)
+            && held[&key(conversation)] > 1
+            && agent.word != "waiting"
+            && let Some(works) = agent::works(conversation, &terminal.title)
+        {
+            agent.word = if works { "working" } else { "idle" }.into();
+        }
+    }
+}
+
 /// What Hyprland said, and what was made of it.
 pub(crate) type Seen = (Snapshot, Live);
 
@@ -516,7 +540,7 @@ pub(crate) fn inspect(hypr: &Hypr) -> Result<Seen> {
     let snapshot = snapshot(hypr)?;
     let mut live = live_from_with_reports(
         &snapshot,
-        |window| terminal::shell(window.place, None),
+        |window| terminal::shell(window.place, None, &window.title),
         |window| terminal::window_report(window.place),
     );
     live.apply_reports(
@@ -1120,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_waits_when_its_title_says_so() {
+    fn codex_does_what_its_title_says() {
         let window = |address: &str, title: &str| SpaceWindow {
             address: address.into(),
             place: terminal::Place {
@@ -1142,15 +1166,23 @@ mod tests {
             space_windows: vec![
                 window("0xa", "[ ! ] Action Required | Fix the login form | webapp"),
                 window("0xb", "Fix the login form | webapp"),
+                // Taken to be in the same conversation, for want of better.
+                window("0xc", "⠋ Add a sign-up page | webapp"),
+                window("0xd", "Update the docs | webapp"),
             ],
             ..Default::default()
         };
-        let codex = |_: &SpaceWindow| {
+        let codex = |window: &SpaceWindow| {
             let mut shell = terminal("", 1, 1, "/").shell;
             shell.agent = Some(terminal::Agent::new("1/2", "working"));
+            let id = match window.address.as_str() {
+                "0xa" => "be6fb713-2beb-4233-86c2-266ee407ec56",
+                "0xb" => "be6fb713-2beb-4233-86c2-266ee407ec57",
+                _ => "be6fb713-2beb-4233-86c2-266ee407ec58",
+            };
             shell.conversation = Some(crate::agent::Conversation {
                 agent: "codex".into(),
-                id: "be6fb713-2beb-4233-86c2-266ee407ec56".into(),
+                id: id.into(),
                 folder: "/".into(),
             });
             Some(shell)
@@ -1165,7 +1197,15 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(words, [("0xa", "waiting"), ("0xb", "working")]);
+        assert_eq!(
+            words,
+            [
+                ("0xa", "waiting"),
+                ("0xb", "working"),
+                ("0xc", "working"),
+                ("0xd", "idle"),
+            ]
+        );
     }
 
     #[test]

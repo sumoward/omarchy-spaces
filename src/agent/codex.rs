@@ -8,7 +8,11 @@
 //!
 //! Its terminal program needn't be the one holding the file: it can leave the
 //! work to a server, `codex app-server`, which every Codex of an account
-//! shares. Then what's in the folder the program is in is its conversation.
+//! shares, and nothing but its terminal's title says which of the server's
+//! conversations is its own: by its id, when `thread-id` is in
+//! `tui.terminal_title`. Without it, the one in the program's folder written to
+//! last is the best guess, and when several terminals' guesses are the same,
+//! `works` tells which of them are busy.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -29,6 +33,7 @@ pub const ADAPTER: Adapter = Adapter {
     // its place.
     resume: |id| is_uuid(id).then(|| format!("codex resume {id} || codex")),
     asks,
+    works: Some(works),
 };
 
 /// Whether its title says it's waiting for you: `[ ! ] Action Required`, and
@@ -37,7 +42,31 @@ fn asks(title: &str) -> bool {
     title.contains("] Action Required")
 }
 
-fn noted(process: &Process) -> Option<Noted> {
+/// Whether its title says it's working, by the spinner `activity` shows.
+fn works(title: &str) -> bool {
+    title
+        .chars()
+        .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c))
+}
+
+/// The conversation's id in its title, if it's there: whole, or cut short as
+/// Codex does, `01a21736-ab36-7fc2-8683-8febb...`.
+fn titled(title: &str) -> Option<&str> {
+    // Up to its last group, which is enough to tell it from any other.
+    const ENOUGH: usize = 24;
+    title
+        .split(" | ")
+        .map(|part| part.trim().trim_end_matches(['.', '…']))
+        .find(|part| {
+            (ENOUGH..=36).contains(&part.len())
+                && part.bytes().enumerate().all(|(i, b)| match i {
+                    8 | 13 | 18 | 23 => b == b'-',
+                    _ => b.is_ascii_hexdigit(),
+                })
+        })
+}
+
+fn noted(process: &Process, title: &str) -> Option<Noted> {
     let program = program(process.pid)?;
     // Omarchy runs it with a folder of its own for each account beyond the
     // first, so ours doesn't tell.
@@ -51,20 +80,28 @@ fn noted(process: &Process) -> Option<Noted> {
         .flat_map(|pid| open_rollouts(pid, &sessions));
     let noted = std::fs::canonicalize(format!("/proc/{program}/cwd"))
         .ok()
-        .and_then(|folder| pick(open, &folder));
-    // Codex all the same, before there's anything in its conversation.
+        .and_then(|folder| pick(open, &folder, titled(title)));
+    // Codex all the same, before there's anything in its conversation. One
+    // its title names is new, so it's not still doing what the last one was.
     Some(noted.unwrap_or(Noted {
         conversation: None,
-        word: "",
+        word: if titled(title).is_some() { "idle" } else { "" },
     }))
 }
 
-/// Of the conversations open, the one in `folder`, read. When there are
-/// several, it's the one written to last.
-fn pick(open: impl IntoIterator<Item = PathBuf>, folder: &Path) -> Option<Noted> {
+/// Of the conversations open, the one whose id starts with `id`, read, or
+/// without an `id` the one in `folder`. When there are several, it's the one
+/// written to last.
+fn pick(open: impl IntoIterator<Item = PathBuf>, folder: &Path, id: Option<&str>) -> Option<Noted> {
     open.into_iter()
         .filter_map(|path| {
             let (meta, word) = read(&path)?;
+            if let Some(id) = id {
+                return meta
+                    .id
+                    .starts_with(id)
+                    .then(|| (modified(&path), meta, word));
+            }
             let here = std::fs::canonicalize(&meta.cwd).unwrap_or_else(|_| meta.cwd.clone());
             (here == folder).then(|| (modified(&path), meta, word))
         })
@@ -352,6 +389,28 @@ mod tests {
         assert!(!asks("Fix the login form | webapp"));
         assert!(!asks("⠋ Fix the login form | webapp"));
     }
+
+    #[test]
+    fn works_when_its_title_spins() {
+        assert!(works("⠋ Fix the login form | webapp"));
+        assert!(!works("Fix the login form | webapp"));
+        assert!(!works(
+            "[ ! ] Action Required | Fix the login form | webapp"
+        ));
+    }
+
+    #[test]
+    fn reads_its_conversation_from_its_title() {
+        let cut = "01a21736-ab36-7fc2-8683-8febb";
+        let title = |id: &str| format!("⠋ Fix the login form | webapp | {id}");
+        assert_eq!(titled(&title(&format!("{cut}..."))), Some(cut));
+        assert_eq!(titled(&title(ID)), Some(ID));
+        assert_eq!(titled("Fix the login form | webapp"), None);
+        assert_eq!(titled(&title("01a21736...")), None, "too short to tell");
+        assert_eq!(titled(&format!("codex fork {ID}")), None, "a command's");
+        assert_eq!(titled(""), None);
+    }
+
     use std::io::Write;
 
     const ID: &str = "01a21736-ab36-7fc2-8683-8febb465c9c5";
@@ -466,11 +525,32 @@ mod tests {
         append(&b, &format!("{}\n", first(other, &there, r#""cli""#)));
         append(&b, &format!("{}\n", event("task_started")));
         let open = || [a.clone(), b.clone()];
-        let noted = pick(open(), &there).unwrap();
+        let noted = pick(open(), &there, None).unwrap();
         assert_eq!(noted.word, "working");
         assert_eq!(noted.conversation.unwrap().id, other);
-        assert_eq!(pick(open(), &here).unwrap().conversation.unwrap().id, ID);
-        assert_eq!(pick(open(), dir.path()), None);
+        let noted = pick(open(), &here, None).unwrap();
+        assert_eq!(noted.conversation.unwrap().id, ID);
+        assert_eq!(pick(open(), dir.path(), None), None);
+    }
+
+    #[test]
+    fn tells_conversations_in_one_folder_apart_by_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = "01a21737-f7fa-73c1-a1b4-d4ba7171394f";
+        let a = dir.path().join("rollout-a.jsonl");
+        let b = dir.path().join("rollout-b.jsonl");
+        for (path, id, kind) in [(&a, ID, "task_complete"), (&b, other, "task_started")] {
+            append(path, &format!("{}\n", first(id, dir.path(), r#""cli""#)));
+            append(path, &format!("{}\n", event(kind)));
+        }
+        let pick = |id: &str| pick([a.clone(), b.clone()], dir.path(), Some(id));
+        let is = |id: &str| {
+            let noted = pick(id).unwrap();
+            (noted.conversation.unwrap().id, noted.word)
+        };
+        assert_eq!(is(&ID[..29]), (ID.into(), "idle"));
+        assert_eq!(is(&other[..29]), (other.into(), "working"));
+        assert_eq!(pick("01a21738-f7fa-73c1-a1b4-d4ba7"), None, "not open yet");
     }
 
     #[test]

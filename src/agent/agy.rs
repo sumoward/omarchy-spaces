@@ -16,6 +16,7 @@ pub const ADAPTER: Adapter = Adapter {
     noted,
     resume: |id| is_uuid(id).then(|| format!("agy -r {id} || agy")),
     asks: |_| false,
+    works: None,
 };
 
 type FileStamp = Option<(SystemTime, u64)>;
@@ -27,7 +28,7 @@ fn cache() -> &'static Mutex<StatusCache> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn noted(process: &Process) -> Option<Noted> {
+fn noted(process: &Process, _title: &str) -> Option<Noted> {
     if !is_agy(process.pid) {
         return None;
     }

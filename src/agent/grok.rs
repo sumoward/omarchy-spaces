@@ -18,6 +18,7 @@ pub const ADAPTER: Adapter = Adapter {
     // a failure.
     resume: |id| is_uuid(id).then(|| format!("grok --resume {id} || grok")),
     asks: |_| false,
+    works: None,
 };
 
 /// How much of the end of its events to read for what it's doing: it notes
@@ -37,7 +38,7 @@ struct Open {
     opened_at: String,
 }
 
-fn noted(process: &Process) -> Option<Noted> {
+fn noted(process: &Process, _title: &str) -> Option<Noted> {
     if !is_grok(process.pid) {
         return None;
     }
