@@ -8,7 +8,7 @@ An agent in a terminal says what it's doing, and its tab and its space's badge s
 | Red | It's waiting for you: a permission prompt, a question |
 | Green | It finished while you were elsewhere. It clears once you focus the agent's window |
 
-A space shows whichever of its agents most needs you.
+When a tab or a space has several agents, it shows yellow if any is working, otherwise red if any is waiting, and green only when neither is.
 
 ## Which agents show
 

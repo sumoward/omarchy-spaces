@@ -589,8 +589,8 @@ pub struct Row {
     pub left_at: u64,
     /// Its terminal windows, oldest first. Empty without Hyprland.
     pub terminals: Vec<TerminalRow>,
-    /// What most needs you among the agents in its windows, if any is
-    /// working, done or waiting.
+    /// The greatest `Status` of the agents in its windows, if any is working,
+    /// waiting or done.
     pub status: Option<Status>,
     /// The names you gave its tabs, by what their workspaces are numbered.
     pub tabs: BTreeMap<u8, String>,
