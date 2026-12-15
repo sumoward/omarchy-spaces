@@ -958,6 +958,21 @@ pub(crate) fn load_rows(hypr: Option<&Hypr>) -> Result<(Vec<Row>, Option<Seen>)>
     Ok((rows, live))
 }
 
+/// The spaces, in their order, for going to one: which Hyprland has and which
+/// are remembered, without looking into their terminals or saving anything. A
+/// keypress waits for this, and where you go doesn't depend on what runs
+/// there. What's in the rows about terminals and agents is left empty, and an
+/// unnamed space is called after the folder last saved, so to find one by
+/// what it's called, use `load_rows`.
+pub(crate) fn load_spaces(hypr: &Hypr) -> Result<Vec<Row>> {
+    let live = live_from_with_reports(&snapshot(hypr)?, |_| None, |_| None);
+    let state_dir = paths::state_dir();
+    let mut store = Store::load(&state_dir)?;
+    let last = Last::load(&state_dir)?;
+    let groups = space_session::list_live_groups(&paths::groups_dir(), false);
+    Ok(rows(&mut store, Some(&live), &last, &groups))
+}
+
 /// `load_rows`, with the store it read still locked, to change it further.
 /// The windows and their terminals are read before it's locked, so a slow one
 /// holds up only this command.

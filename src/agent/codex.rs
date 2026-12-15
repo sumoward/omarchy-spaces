@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read as _, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
@@ -196,8 +196,13 @@ fn cache() -> &'static Mutex<HashMap<PathBuf, Read>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// How much of a conversation's end is read first, for what it's doing.
+const TAIL: u64 = 64 * 1024;
+
 /// A conversation you started, and what it's doing. It only grows, so each
-/// time this reads just what has been added.
+/// time this reads just what has been added. The first time, which for every
+/// command but `watch` is the only one, it reads its first line and then back
+/// from its end, as it can be tens of megabytes.
 fn read(path: &Path) -> Option<(Meta, &'static str)> {
     let mut cache = cache().lock().ok()?;
     let len = std::fs::metadata(path).ok()?.len();
@@ -208,10 +213,56 @@ fn read(path: &Path) -> Option<(Meta, &'static str)> {
     if len < read.upto {
         *read = Read::default();
     }
-    if len > read.upto {
+    if read.upto == 0 {
+        // Half written: it's read again once it's whole.
+        if let Ok(Some(first)) = begin(path, TAIL) {
+            *read = first;
+        }
+    } else if len > read.upto {
         go_on(path, read);
     }
     Some((read.meta.clone()?, read.word))
+}
+
+/// Reads a conversation's first line, then its last `tail` bytes, and more of
+/// them until they say what it's doing. `None` before its first line is whole.
+fn begin(path: &Path, mut tail: u64) -> io::Result<Option<Read>> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut line = Vec::new();
+    let start = reader.read_until(b'\n', &mut line)? as u64;
+    if !line.ends_with(b"\n") {
+        return Ok(None);
+    }
+    let mut read = Read {
+        upto: start,
+        meta: meta(&line),
+        word: "",
+    };
+    let len = reader.get_ref().metadata()?.len();
+    let mut end = Vec::new();
+    loop {
+        let from = len.saturating_sub(tail).max(start);
+        reader.seek(SeekFrom::Start(from))?;
+        end.clear();
+        reader.read_to_end(&mut end)?;
+        let whole = end.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
+        // It may start in the middle of a line, which is then left for the
+        // next round.
+        let first = if from == start {
+            0
+        } else {
+            end.iter()
+                .position(|&b| b == b'\n')
+                .map_or(whole, |at| at + 1)
+        };
+        let word = end[first..whole].rsplit(|&b| b == b'\n').find_map(word);
+        if word.is_some() || from == start {
+            read.upto = from + whole as u64;
+            read.word = word.unwrap_or_default();
+            return Ok(Some(read));
+        }
+        tail = tail.saturating_mul(4);
+    }
 }
 
 fn go_on(path: &Path, read: &mut Read) {
@@ -228,9 +279,7 @@ fn go_on(path: &Path, read: &mut Read) {
         match reader.read_until(b'\n', &mut line) {
             // Half written: it's read again once it's whole.
             Ok(n) if n > 0 && line.ends_with(b"\n") => {
-                if read.upto == 0 {
-                    read.meta = meta(&line);
-                } else if let Some(word) = word(&line) {
+                if let Some(word) = word(&line) {
                     read.word = word;
                 }
                 read.upto += n as u64;
@@ -377,6 +426,31 @@ mod tests {
         append(&path, "_msg\",\"payload\":{\"type\":\"task_complete\"}}\n");
         assert_eq!(read(&path).unwrap().1, "idle");
         assert_eq!(read(&path).unwrap().0.id, ID);
+    }
+
+    #[test]
+    fn finds_what_it_is_doing_from_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let said = format!(
+            r#"{{"type":"response_item","payload":"{}"}}"#,
+            "x".repeat(50)
+        );
+        let mut text = first(ID, dir.path(), r#""cli""#) + "\n";
+        text += &format!("{}\n{said}\n", event("task_complete"));
+        text += &format!("{}\n{said}\n{said}\n", event("task_started"));
+        let whole = text.len() as u64;
+        // Half written, so it isn't said yet.
+        append(&path, &(text + &event("task_complete")));
+
+        // Wherever the first bytes read start, even within a line.
+        for tail in 1..whole + 200 {
+            let read = begin(&path, tail).unwrap().unwrap();
+            assert_eq!(read.meta.unwrap().id, ID);
+            assert_eq!((read.word, read.upto), ("working", whole), "tail {tail}");
+        }
+        append(&path, "\n");
+        assert_eq!(begin(&path, 1).unwrap().unwrap().word, "idle");
     }
 
     #[test]
