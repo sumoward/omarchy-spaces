@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use space_session::GroupReport;
 
+use crate::agent;
 use crate::browser;
 use crate::context;
 use crate::folder::Folder;
@@ -468,7 +469,14 @@ pub(crate) fn live_from_with_reports(
             .entry(window.space.clone())
             .or_default()
             .push(window.address.clone());
-        if let Some(shell) = shell(window) {
+        if let Some(mut shell) = shell(window) {
+            // Some agents say they're waiting for you only in their title,
+            // which is the window's as it is now, not as the shell was read.
+            if let (Some(agent), Some(conversation)) = (&mut shell.agent, &shell.conversation)
+                && agent::asks(conversation, &window.title)
+            {
+                agent.word = "waiting".into();
+            }
             terminals
                 .entry(window.space.clone())
                 .or_default()
@@ -1094,6 +1102,55 @@ mod tests {
                 restore: None,
             },
         }
+    }
+
+    #[test]
+    fn codex_waits_when_its_title_says_so() {
+        let window = |address: &str, title: &str| SpaceWindow {
+            address: address.into(),
+            place: terminal::Place {
+                pid: 1,
+                nth: 0,
+                of: 1,
+            },
+            space: "s1".into(),
+            tab: Some(1),
+            class: "kitty".into(),
+            title: title.into(),
+            rect: Default::default(),
+            floating: false,
+            fullscreen: 0,
+            grouped: vec![],
+            focus: 0,
+        };
+        let snapshot = Snapshot {
+            space_windows: vec![
+                window("0xa", "[ ! ] Action Required | Fix the login form | webapp"),
+                window("0xb", "Fix the login form | webapp"),
+            ],
+            ..Default::default()
+        };
+        let codex = |_: &SpaceWindow| {
+            let mut shell = terminal("", 1, 1, "/").shell;
+            shell.agent = Some(terminal::Agent::new("1/2", "working"));
+            shell.conversation = Some(crate::agent::Conversation {
+                agent: "codex".into(),
+                id: "be6fb713-2beb-4233-86c2-266ee407ec56".into(),
+                folder: "/".into(),
+            });
+            Some(shell)
+        };
+        let live = live_from_with_reports(&snapshot, codex, |_| None);
+        let words: Vec<_> = live.terminals["s1"]
+            .iter()
+            .map(|t| {
+                (
+                    t.address.as_str(),
+                    t.shell.agent.as_ref().unwrap().word.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(words, [("0xa", "waiting"), ("0xb", "working")]);
     }
 
     #[test]

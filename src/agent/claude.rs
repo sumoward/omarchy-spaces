@@ -23,6 +23,7 @@ pub const ADAPTER: Adapter = Adapter {
     // One you never said anything in isn't kept, and can't be resumed: that
     // fails, and a new one takes its place. Leaving one isn't a failure.
     resume: |id| is_uuid(id).then(|| format!("claude --resume {id} || claude")),
+    asks: |_| false,
 };
 
 /// What it notes about one of its processes.

@@ -15,6 +15,7 @@ pub const ADAPTER: Adapter = Adapter {
     name: "agy",
     noted,
     resume: |id| is_uuid(id).then(|| format!("agy -r {id} || agy")),
+    asks: |_| false,
 };
 
 type FileStamp = Option<(SystemTime, u64)>;

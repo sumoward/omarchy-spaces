@@ -32,6 +32,9 @@ struct Adapter {
     /// The command that picks up the conversation with this id, or `None` if
     /// it can't be one.
     resume: fn(&str) -> Option<String>,
+    /// Whether its terminal's title says it's waiting for you, for one that
+    /// says so only there.
+    asks: fn(&str) -> bool,
 }
 
 /// A conversation to go on with. What runs is made from its id, which is
@@ -104,6 +107,15 @@ impl Process {
             .filter(|value| !value.is_empty())
             .map(OsStr::from_bytes)
     }
+}
+
+/// Whether the agent of `conversation`, in a terminal titled `title`, is
+/// waiting for you, as only its title says.
+pub fn asks(conversation: &Conversation, title: &str) -> bool {
+    ADAPTERS
+        .iter()
+        .find(|adapter| adapter.name == conversation.agent)
+        .is_some_and(|adapter| (adapter.asks)(title))
 }
 
 /// What the process `pid` notes about itself, if it's an agent we can tell.

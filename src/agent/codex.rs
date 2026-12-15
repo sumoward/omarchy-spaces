@@ -2,8 +2,9 @@
 //! `<CODEX_HOME>/sessions/…/rollout-<time>-<uuid>.jsonl`, held open while it's
 //! going on: its first line says which conversation it is and the folder it's
 //! in, and turns starting and ending are lines of their own, so this needs no
-//! hooks. It doesn't write down that it's waiting for you, so it never shows
-//! as waiting.
+//! hooks. It doesn't write down that it's waiting for you: its terminal's
+//! title says so, while `activity` is in its `tui.terminal_title`, as it is
+//! by default.
 //!
 //! Its terminal program needn't be the one holding the file: it can leave the
 //! work to a server, `codex app-server`, which every Codex of an account
@@ -27,7 +28,14 @@ pub const ADAPTER: Adapter = Adapter {
     // One you leave isn't a failure; one that's gone is, and a new one takes
     // its place.
     resume: |id| is_uuid(id).then(|| format!("codex resume {id} || codex")),
+    asks,
 };
+
+/// Whether its title says it's waiting for you: `[ ! ] Action Required`, and
+/// `[ . ] Action Required` as it blinks.
+fn asks(title: &str) -> bool {
+    title.contains("] Action Required")
+}
 
 fn noted(process: &Process) -> Option<Noted> {
     let program = program(process.pid)?;
@@ -287,6 +295,14 @@ fn word(line: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_when_its_title_says_so() {
+        assert!(asks("[ ! ] Action Required | Fix the login form | webapp"));
+        assert!(asks("[ . ] Action Required | Fix the login form | webapp"));
+        assert!(!asks("Fix the login form | webapp"));
+        assert!(!asks("⠋ Fix the login form | webapp"));
+    }
     use std::io::Write;
 
     const ID: &str = "01a21736-ab36-7fc2-8683-8febb465c9c5";
