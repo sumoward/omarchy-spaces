@@ -20,18 +20,16 @@ const REPORT_VERSION: u32 = 1;
 /// The version of `turns.json` (`Followed`).
 const FOLLOWED_VERSION: u32 = 1;
 
-/// An agent's status. Idle is no status. Of several, a tab or a space shows
-/// the greatest: one still working before one waiting for you, and what's done
-/// only once nothing else is going on.
+/// An agent's status, least to most in need of you. Idle is no status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
+    /// Busy: leave it.
+    Working,
     /// Finished while you were looking elsewhere.
     Done,
     /// Stopped until you answer it (a permission prompt, a question, an error).
     Waiting,
-    /// Busy: leave it.
-    Working,
 }
 
 /// A status word accepted by `space status set`: Spaces' own words plus
@@ -264,9 +262,7 @@ fn read_reports_with(
 }
 
 /// Urgency rank for normalized status words (`waiting` > `done` > `working` >
-/// `idle`), for several reports on one terminal. Not the order of `Status`:
-/// a terminal has one status, which sounds go by too, so a question in it
-/// mustn't be lost behind other work.
+/// `idle`).
 pub fn rank(word: &str) -> u8 {
     match word {
         "waiting" => 4,
@@ -387,8 +383,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shows_working_before_waiting_before_done() {
-        assert!(Status::Working > Status::Waiting && Status::Waiting > Status::Done);
+    fn ranks_what_needs_you_highest() {
+        assert!(Status::Waiting > Status::Done && Status::Done > Status::Working);
     }
 
     #[test]
