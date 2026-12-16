@@ -758,8 +758,8 @@ Item {
               }
             }
 
-            // What most needs you among its agents, on the badge's corner, at
-            // full strength however dimmed the badge is.
+            // What its agents are doing, on the badge's corner, at full
+            // strength however dimmed the badge is.
             StatusDot {
               status: entryItem.row ? entryItem.row.status : ""
               colors: root.controller ? root.controller.statusColors : null
